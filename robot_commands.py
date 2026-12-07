@@ -20,6 +20,7 @@ END_WORD = "end"
 # "End walk." is often transcribed "And walk." when it is the whole utterance.
 END_WORD_AT_START = (END_WORD, "and")
 JOIN_TIMEOUT_S = 5.0
+NEGATIONS = ("don't", "dont", "do not", "not", "never", "no")
 
 Action = Callable[[threading.Event], None]
 
@@ -44,9 +45,18 @@ def parse_commands(text: str, commands: tuple[str, ...] = COMMANDS) -> list[Requ
         if match is None:
             i += 1
             continue
-        requests.append(Request(end=end, command=" ".join(match)))
+        if not _negated(words, i):
+            requests.append(Request(end=end, command=" ".join(match)))
         i = start + len(match)
     return requests
+
+
+def _negated(words: list[str], index: int) -> bool:
+    """'don't walk' / 'do not sit' rule the command out rather than request it."""
+    return any(
+        words[max(0, index - len(negation)) : index] == negation
+        for negation in (n.split() for n in NEGATIONS)
+    )
 
 
 class CommandRunner:

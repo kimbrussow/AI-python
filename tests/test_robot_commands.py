@@ -17,6 +17,9 @@ from robot_commands import CommandRunner, Request, parse_commands
         ("turn right and walk", [Request(False, "turn right"), Request(False, "walk")]),
         ("What a lovely day", []),
         ("turn around", []),
+        ("Don't walk.", []),
+        ("do not end sit", []),
+        ("never turn left, walk", [Request(False, "walk")]),
     ],
 )
 def test_parse_commands(text, expected):

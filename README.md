@@ -9,6 +9,7 @@ Two entrypoints:
 | --- | --- |
 | `transcribe_mic.py` | prints live transcription of everything it hears |
 | `voice_assistant.py` | waits for a wake word, then answers out loud on a USB speaker |
+| `spyder.py` | "hey spyder" → "Yes master", then runs movement commands in threads |
 
 ## 1. Install
 
@@ -98,7 +99,32 @@ Speaker check on its own, no microphone or API key needed:
 ./.venv/bin/python tts.py --speaker USB "Raspberry Pi audio is working"
 ```
 
-## Tests
+## 6. "Hey spyder" movement commands
+
+```bash
+./.venv/bin/python spyder.py --device USB --speaker USB
+```
+
+| Say | Result |
+| --- | --- |
+| `hey spyder` | speaker answers "Yes master"; commands are accepted from now on |
+| `sit`, `stop`, `stand`, `turn left`, `turn right`, `walk` | starts that command's thread |
+| `end sit`, `end walk`, … (`end` + any command) | stops that command's thread |
+| `goodbye` | stops every thread and exits |
+
+Each command runs in its own thread, so several can run at once (`walk` + `turn left`),
+and saying a running command again does not start a second copy. After the wake word the
+assistant stays awake, so `end walk` does not need another `hey spyder`; `hey spyder walk`
+in one breath also works.
+
+What each command physically does lives in `spyder_actions.py` — replace the bodies with
+your servo or motor code. Every action receives a `threading.Event` that is set on
+`end <command>`; loop with `while not stop.wait(seconds):` so the thread exits promptly.
+
+All flags from `voice_assistant.py` except `--respond-command` and `--no-follow-up` apply.
+`--wav file.wav` (16-bit mono) streams a recording instead of the microphone, to try the
+whole flow without hardware.
+
 
 ```bash
 ./.venv/bin/python -m pytest tests

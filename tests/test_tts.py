@@ -1,3 +1,4 @@
+import array
 import io
 import json
 import wave
@@ -97,3 +98,24 @@ def test_run_reports_backend_failure():
 def test_run_reports_empty_output():
     with pytest.raises(TTSError, match="no audio"):
         tts._run(["sh", "-c", "true"])
+
+
+def test_resample_changes_length_and_keeps_endpoints():
+    pcm = array.array("h", [0, 1000, 2000, 3000]).tobytes()
+    out = array.array("h", tts._resample(pcm, 22050, 44100, 1))
+    assert len(out) == 8
+    assert out[0] == 0 and out[-1] == 3000
+
+
+def test_resample_is_noop_at_same_rate():
+    pcm = array.array("h", [1, 2, 3]).tobytes()
+    assert tts._resample(pcm, 16000, 16000, 1) == pcm
+
+
+def test_playback_rate_falls_back_to_device_default(monkeypatch):
+    def reject(**_kwargs):
+        raise tts.sd.PortAudioError("Invalid sample rate")
+
+    monkeypatch.setattr(tts.sd, "check_output_settings", reject)
+    monkeypatch.setattr(tts.sd, "query_devices", lambda *_a: {"default_samplerate": 48000.0})
+    assert tts._playback_rate(1, 22050, 1) == 48000

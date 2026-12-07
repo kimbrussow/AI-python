@@ -9,6 +9,7 @@ Audio is written to PortAudio as raw 16-bit PCM, so the output device can be sel
 by name (``--speaker USB``) exactly like the capture device, and numpy is not needed.
 """
 
+import array
 import io
 import json
 import shutil
@@ -74,6 +75,35 @@ def _run(command: list[str], stdin_text: str | None = None) -> bytes:
     return process.stdout
 
 
+def _resample(pcm: bytes, rate: int, target: int, channels: int) -> bytes:
+    """Linear-interpolation resample of interleaved 16-bit PCM; good enough for speech."""
+    src = array.array("h", pcm)
+    frames = len(src) // channels
+    if frames == 0 or rate == target:
+        return pcm
+    out_frames = max(1, frames * target // rate)
+    out = array.array("h", bytes(2 * out_frames * channels))
+    step = (frames - 1) / max(1, out_frames - 1)
+    for i in range(out_frames):
+        pos = i * step
+        j = int(pos)
+        frac = pos - j
+        k = min(j + 1, frames - 1)
+        for c in range(channels):
+            a = src[j * channels + c]
+            out[i * channels + c] = int(a + (src[k * channels + c] - a) * frac)
+    return out.tobytes()
+
+
+def _playback_rate(device: int | None, sample_rate: int, channels: int) -> int:
+    """USB speakers often accept only 48 kHz; fall back to the device's own rate."""
+    try:
+        sd.check_output_settings(device=device, samplerate=sample_rate, channels=channels, dtype="int16")
+        return sample_rate
+    except sd.PortAudioError:
+        return int(sd.query_devices(device, "output")["default_samplerate"])
+
+
 def _decode_wav(data: bytes) -> tuple[bytes, int, int]:
     with wave.open(io.BytesIO(data), "rb") as wav:
         if wav.getsampwidth() != 2:
@@ -127,6 +157,10 @@ class Speaker:
 
     def play(self, pcm: bytes, sample_rate: int, channels: int = 1) -> None:
         bytes_per_frame = 2 * channels
+        device_rate = _playback_rate(self.device, sample_rate, channels)
+        if device_rate != sample_rate:
+            pcm = _resample(pcm, sample_rate, device_rate, channels)
+            sample_rate = device_rate
         stream = sd.RawOutputStream(
             samplerate=sample_rate,
             device=self.device,

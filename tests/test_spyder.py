@@ -2,7 +2,13 @@ import queue
 import threading
 
 from robot_commands import COMMANDS, CommandRunner
-from spyder import ACKNOWLEDGEMENT, FAREWELL, WAKE_PHRASE, SpyderAssistant
+from spyder import (
+    ACKNOWLEDGEMENT,
+    FAREWELL,
+    WAKE_PHRASES,
+    WAKE_THRESHOLD,
+    SpyderAssistant,
+)
 from wake_word import WakeWordDetector
 
 
@@ -22,7 +28,7 @@ def make_assistant():
         return action
 
     runner = CommandRunner({name: make_action(name) for name in COMMANDS}, log=lambda _: None)
-    assistant = SpyderAssistant(WakeWordDetector((WAKE_PHRASE,)), FakeSpeaker(), runner)
+    assistant = SpyderAssistant(WakeWordDetector(WAKE_PHRASES, WAKE_THRESHOLD), FakeSpeaker(), runner)
     return assistant, runner, stopped
 
 
@@ -97,4 +103,11 @@ def test_finish_ends_running_threads():
     assistant._speech_thread = threading.Thread(target=lambda: None)
     assistant._speech_thread.start()
     assistant.finish()
+    assert runner.running() == []
+
+
+def test_similar_sounding_speech_does_not_wake():
+    assistant, runner, _ = make_assistant()
+    assistant.handle_turn("The spider will walk.")
+    assert not assistant.awake
     assert runner.running() == []

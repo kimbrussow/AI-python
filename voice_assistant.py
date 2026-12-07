@@ -202,9 +202,13 @@ def build_client(api_key: str, args: argparse.Namespace, detector: WakeWordDetec
     return client, parameters
 
 
-def add_arguments(parser: argparse.ArgumentParser, default_wake_word: str = DEFAULT_PHRASE) -> None:
+def add_arguments(
+    parser: argparse.ArgumentParser,
+    default_wake_words: tuple[str, ...] = (DEFAULT_PHRASE,),
+    default_wake_threshold: float = DEFAULT_THRESHOLD,
+) -> None:
     """Microphone, speaker, wake word and recognition flags shared by every assistant."""
-    parser.set_defaults(default_wake_word=default_wake_word)
+    parser.set_defaults(default_wake_words=default_wake_words)
     parser.add_argument("--list-devices", action="store_true", help="show audio devices and exit")
     parser.add_argument("--device", help="input device index or name substring (e.g. 'USB')")
     parser.add_argument("--speaker", help="output device index or name substring (e.g. 'USB')")
@@ -216,12 +220,12 @@ def add_arguments(parser: argparse.ArgumentParser, default_wake_word: str = DEFA
         "--wake-word",
         action="append",
         dest="wake_words",
-        help=f"wake phrase, repeatable (default: {default_wake_word!r})",
+        help=f"wake phrase, repeatable (default: {', '.join(map(repr, default_wake_words))})",
     )
     parser.add_argument(
         "--wake-threshold",
         type=float,
-        default=DEFAULT_THRESHOLD,
+        default=default_wake_threshold,
         help="per-word similarity needed to accept the wake phrase (0-1)",
     )
     parser.add_argument("--tts-backend", default="auto", choices=("auto", *BACKENDS))
@@ -264,7 +268,7 @@ def run(args: argparse.Namespace, make_assistant: Callable[[WakeWordDetector, Sp
         raise SystemExit("ASSEMBLYAI_API_KEY is not set.")
 
     detector = WakeWordDetector(
-        phrases=tuple(args.wake_words or (args.default_wake_word,)),
+        phrases=tuple(args.wake_words or args.default_wake_words),
         threshold=args.wake_threshold,
     )
     speaker = Speaker(

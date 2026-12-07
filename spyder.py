@@ -22,6 +22,9 @@ from voice_assistant import EXIT_WORDS, Assistant, Responder, add_arguments, run
 from wake_word import WakeWordDetector, normalize
 
 WAKE_PHRASE = "hey spyder"
+# Exact match: fuzzy matching would also wake on "the spider" in ordinary speech.
+WAKE_PHRASES = (WAKE_PHRASE, "hey spider")
+WAKE_THRESHOLD = 1.0
 ACKNOWLEDGEMENT = "Yes master."
 FAREWELL = "Goodbye master."
 
@@ -74,7 +77,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    add_arguments(parser, default_wake_word=WAKE_PHRASE)
+    add_arguments(parser, default_wake_words=WAKE_PHRASES, default_wake_threshold=WAKE_THRESHOLD)
     args = parser.parse_args()
     args.keyterms += [*COMMANDS, *(f"{END_WORD} {command}" for command in COMMANDS)]
     run(args, lambda detector, speaker: SpyderAssistant(detector, speaker, CommandRunner(ACTIONS)))

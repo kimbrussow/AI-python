@@ -245,6 +245,8 @@ def wav_chunks(path: str, stop_event: threading.Event):
         frames_per_block = int(wav.getframerate() * BLOCK_MS / 1000)
         data = wav.readframes(wav.getnframes()) + bytes(2 * wav.getframerate() * WAV_TAIL_S)
     block = 2 * frames_per_block
+    # AssemblyAI rejects packets shorter than 20 ms, so pad the last one with silence.
+    data += bytes(-len(data) % block)
     for offset in range(0, len(data), block):
         if stop_event.is_set():
             return

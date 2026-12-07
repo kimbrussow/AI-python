@@ -22,6 +22,8 @@ import subprocess
 import sys
 import threading
 import time
+import wave
+from collections.abc import Callable
 
 import sounddevice as sd
 from assemblyai.streaming.v3 import (
@@ -45,6 +47,7 @@ TERMINATE_TIMEOUT_S = 60.0
 ACKNOWLEDGEMENT = "Yes?"
 EXIT_WORDS = ("goodbye", "good bye", "stop listening", "shut down", "go to sleep")
 RESPONSE_TIMEOUT_S = 15
+WAV_TAIL_S = 2
 
 
 def builtin_response(command: str) -> str:
@@ -199,32 +202,27 @@ def build_client(api_key: str, args: argparse.Namespace, detector: WakeWordDetec
     return client, parameters
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_arguments(parser: argparse.ArgumentParser, default_wake_word: str = DEFAULT_PHRASE) -> None:
+    """Microphone, speaker, wake word and recognition flags shared by every assistant."""
+    parser.set_defaults(default_wake_word=default_wake_word)
     parser.add_argument("--list-devices", action="store_true", help="show audio devices and exit")
     parser.add_argument("--device", help="input device index or name substring (e.g. 'USB')")
     parser.add_argument("--speaker", help="output device index or name substring (e.g. 'USB')")
     parser.add_argument("--sample-rate", type=int, help="override the capture sample rate")
     parser.add_argument(
+        "--wav", help="stream a 16-bit mono WAV instead of the mic (smoke test without hardware)"
+    )
+    parser.add_argument(
         "--wake-word",
         action="append",
         dest="wake_words",
-        help=f"wake phrase, repeatable (default: {DEFAULT_PHRASE!r})",
+        help=f"wake phrase, repeatable (default: {default_wake_word!r})",
     )
     parser.add_argument(
         "--wake-threshold",
         type=float,
         default=DEFAULT_THRESHOLD,
         help="per-word similarity needed to accept the wake phrase (0-1)",
-    )
-    parser.add_argument(
-        "--no-follow-up",
-        action="store_true",
-        help="ignore a bare wake word instead of asking for the command",
-    )
-    parser.add_argument(
-        "--respond-command",
-        help="shell command answering a command on stdin, reply on stdout",
     )
     parser.add_argument("--tts-backend", default="auto", choices=("auto", *BACKENDS))
     parser.add_argument("--voice", default="en", help="espeak-ng voice, e.g. 'en-gb'")
@@ -233,8 +231,30 @@ def main() -> None:
     parser.add_argument("--speech-model", default="universal-streaming-english")
     parser.add_argument("--language-code", default="en")
     parser.add_argument("--keyterms", nargs="*", default=[], help="extra words to bias recognition")
-    args = parser.parse_args()
 
+
+def wav_chunks(path: str, stop_event: threading.Event):
+    """Play a 16-bit mono WAV at real-time pace, then trailing silence to close the turn."""
+    with wave.open(path, "rb") as wav:
+        if wav.getsampwidth() != 2 or wav.getnchannels() != 1:
+            raise SystemExit("WAV must be 16-bit mono PCM.")
+        frames_per_block = int(wav.getframerate() * BLOCK_MS / 1000)
+        data = wav.readframes(wav.getnframes()) + bytes(2 * wav.getframerate() * WAV_TAIL_S)
+    block = 2 * frames_per_block
+    for offset in range(0, len(data), block):
+        if stop_event.is_set():
+            return
+        yield data[offset : offset + block]
+        time.sleep(BLOCK_MS / 1000)
+
+
+def wav_sample_rate(path: str) -> int:
+    with wave.open(path, "rb") as wav:
+        return wav.getframerate()
+
+
+def run(args: argparse.Namespace, make_assistant: Callable[[WakeWordDetector, Speaker], Assistant]):
+    """Connect to AssemblyAI and feed every finalized turn to the assistant until shutdown."""
     if args.list_devices:
         list_devices()
         return
@@ -244,7 +264,7 @@ def main() -> None:
         raise SystemExit("ASSEMBLYAI_API_KEY is not set.")
 
     detector = WakeWordDetector(
-        phrases=tuple(args.wake_words or (DEFAULT_PHRASE,)),
+        phrases=tuple(args.wake_words or (args.default_wake_word,)),
         threshold=args.wake_threshold,
     )
     speaker = Speaker(
@@ -254,15 +274,13 @@ def main() -> None:
         words_per_minute=args.words_per_minute,
         piper_model=args.piper_model,
     )
-    assistant = Assistant(
-        detector=detector,
-        speaker=speaker,
-        responder=Responder(args.respond_command),
-        follow_up=not args.no_follow_up,
-    )
+    assistant = make_assistant(detector, speaker)
 
     device = resolve_device(args.device)
-    sample_rate = args.sample_rate or pick_sample_rate(device)
+    if args.wav:
+        sample_rate = wav_sample_rate(args.wav)
+    else:
+        sample_rate = args.sample_rate or pick_sample_rate(device)
     client, parameters = build_client(api_key, args, detector, sample_rate)
 
     def on_begin(_client: RealTimeTranscriber, event: BeginEvent) -> None:
@@ -295,19 +313,46 @@ def main() -> None:
     assistant.start()
     client.connect(parameters)
     try:
-        stream = sd.RawInputStream(
-            samplerate=sample_rate,
-            blocksize=int(sample_rate * BLOCK_MS / 1000),
-            device=device,
-            channels=1,
-            dtype="int16",
-            callback=assistant.audio_callback,
-        )
-        with stream:
-            client.stream(assistant.audio_chunks())
+        if args.wav:
+            client.stream(wav_chunks(args.wav, assistant.stop_event))
+        else:
+            stream = sd.RawInputStream(
+                samplerate=sample_rate,
+                blocksize=int(sample_rate * BLOCK_MS / 1000),
+                device=device,
+                channels=1,
+                dtype="int16",
+                callback=assistant.audio_callback,
+            )
+            with stream:
+                client.stream(assistant.audio_chunks())
     finally:
         client.disconnect(terminate=True)
         assistant.finish()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_arguments(parser)
+    parser.add_argument(
+        "--no-follow-up",
+        action="store_true",
+        help="ignore a bare wake word instead of asking for the command",
+    )
+    parser.add_argument(
+        "--respond-command",
+        help="shell command answering a command on stdin, reply on stdout",
+    )
+    args = parser.parse_args()
+    run(
+        args,
+        lambda detector, speaker: Assistant(
+            detector=detector,
+            speaker=speaker,
+            responder=Responder(args.respond_command),
+            follow_up=not args.no_follow_up,
+        ),
+    )
 
 
 if __name__ == "__main__":

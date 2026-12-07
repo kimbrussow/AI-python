@@ -9,7 +9,7 @@ Two entrypoints:
 | --- | --- |
 | `transcribe_mic.py` | prints live transcription of everything it hears |
 | `voice_assistant.py` | waits for a wake word, then answers out loud on a USB speaker |
-| `spyder.py` | "hey spyder" → "Yes master", then runs movement commands in threads |
+| `spyder.py` | offline (faster-whisper): "hey spyder" → "Yes master", movement commands in threads |
 
 ## 1. Install
 
@@ -121,9 +121,18 @@ What each command physically does lives in `spyder_actions.py` — replace the b
 your servo or motor code. Every action receives a `threading.Event` that is set on
 `end <command>`; loop with `while not stop.wait(seconds):` so the thread exits promptly.
 
-All flags from `voice_assistant.py` except `--respond-command` and `--no-follow-up` apply.
-`--wav file.wav` (16-bit mono) streams a recording instead of the microphone, to try the
-whole flow without hardware.
+Speech recognition runs on the Pi with [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
+— no API key or internet needed after `setup.sh` has downloaded the model. Whisper
+transcribes clips rather than a live stream, so the mic audio is cut into utterances at
+each ~0.7 s pause and every utterance is transcribed on its own.
+
+| Flag | Purpose |
+| --- | --- |
+| `--model tiny.en` / `base.en` / `small.en` | speed vs accuracy (default `base.en`) |
+| `--silence-ms 500` | shorter pause ends a command sooner |
+| `--speech-ratio 4` / `--min-rms 400` | less sensitive in a noisy room (more if commands are missed) |
+| `--wav file.wav` | 16-bit mono recording instead of the mic, to try the flow without hardware |
+| `--speaker`, `--tts-backend`, `--voice`, … | same as `voice_assistant.py` |
 
 
 ```bash

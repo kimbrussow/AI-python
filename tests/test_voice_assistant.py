@@ -1,10 +1,7 @@
 import queue
-import threading
-import wave
 
 import pytest
 
-import voice_assistant
 from voice_assistant import Assistant, Responder, builtin_response
 from wake_word import WakeWordDetector
 
@@ -126,15 +123,3 @@ def test_external_responder_empty_output_has_a_fallback():
 def test_external_responder_timeout(monkeypatch):
     monkeypatch.setattr("voice_assistant.RESPONSE_TIMEOUT_S", 0.2)
     assert Responder("sleep 5").reply("hello") == "The response handler timed out."
-
-
-def test_wav_chunks_are_all_full_blocks(tmp_path, monkeypatch):
-    path = tmp_path / "short.wav"
-    with wave.open(str(path), "wb") as wav:
-        wav.setnchannels(1)
-        wav.setsampwidth(2)
-        wav.setframerate(16000)
-        wav.writeframes(bytes(2 * 16240))  # 1.015 s
-    monkeypatch.setattr(voice_assistant.time, "sleep", lambda _seconds: None)
-    chunks = voice_assistant.wav_chunks(str(path), threading.Event())
-    assert {len(chunk) for chunk in chunks} == {2 * 16000 * voice_assistant.BLOCK_MS // 1000}

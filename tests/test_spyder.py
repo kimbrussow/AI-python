@@ -111,3 +111,11 @@ def test_similar_sounding_speech_does_not_wake():
     assistant.handle_turn("The spider will walk.")
     assert not assistant.awake
     assert runner.running() == []
+
+
+def test_turns_after_shutdown_are_ignored():
+    assistant, runner, _ = make_assistant()
+    assistant.handle_turn("hey spyder")
+    assistant.shutdown()
+    assistant.handle_turn("walk")
+    assert runner.running() == []

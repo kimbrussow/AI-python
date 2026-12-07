@@ -43,6 +43,8 @@ class SpyderAssistant(Assistant):
         self.awake = False
 
     def handle_turn(self, transcript: str) -> None:
+        if self.stop_event.is_set():
+            return
         detection = self.detector.detect(transcript)
         if detection is not None:
             self.awake = True
